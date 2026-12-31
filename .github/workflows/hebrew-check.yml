@@ -1,0 +1,60 @@
+name: hebrew-check
+on:
+  push:
+    branches: [ci/hebrew-build]
+concurrency:
+  group: hebrew-check
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  shots:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-all-crates: true, prefix-key: he-shots }
+      - run: cargo build --workspace --exclude plugin-launcher
+      - run: cargo build --manifest-path plugins/rust-search/Cargo.toml
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force payload | Out-Null
+          Get-Content payload.txt | Where-Object { $_ -and $_ -notmatch '^#' } | ForEach-Object { New-Item -ItemType File -Force "payload\$($_.Split('=')[0].Trim())" | Out-Null }
+          cargo build -p plugin-launcher
+      - run: ci/shots.ps1
+        shell: pwsh
+        timeout-minutes: 12
+      - if: always()
+        shell: bash
+        run: |
+          cd shots
+          git init -q && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "ci: screenshots"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/ci/shots-out
+  full:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            plugins/rust-search
+          cache-all-crates: true
+          cache-on-failure: true
+          prefix-key: he-full
+      - run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-wintools-links.ps1
+      - run: powershell -ExecutionPolicy Bypass -File scripts\check.ps1
